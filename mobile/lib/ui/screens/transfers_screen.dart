@@ -32,6 +32,7 @@ class TransfersScreen extends StatelessWidget {
                 final pct = (tr.progress * 100).round();
                 final isDownloadable = tr.direction == TransferDirection.download &&
                     tr.status == TransferStatus.completed;
+                final localSaved = c.localPathFor(tr.id);
                 final isCancellable = tr.status == TransferStatus.pending ||
                     tr.status == TransferStatus.active ||
                     tr.status == TransferStatus.paused;
@@ -68,6 +69,13 @@ class TransfersScreen extends StatelessWidget {
                           '${tr.isVerified ? " · SHA-256 verified" : ""}',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
+                        if (localSaved != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Saved to Downloads/LANLink/${tr.fileName}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
                         if (tr.error != null) ...[
                           const SizedBox(height: 4),
                           Text(
@@ -82,13 +90,21 @@ class TransfersScreen extends StatelessWidget {
                         Wrap(
                           spacing: 8,
                           children: [
+                            if (localSaved != null)
+                              FilledButton.icon(
+                                onPressed: c.busy
+                                    ? null
+                                    : () => c.openDownloadedTransfer(tr),
+                                icon: const Icon(Icons.open_in_new),
+                                label: const Text('Open'),
+                              ),
                             if (isDownloadable)
                               OutlinedButton.icon(
                                 onPressed: c.busy
                                     ? null
                                     : () => c.downloadTransfer(tr),
                                 icon: const Icon(Icons.download_for_offline),
-                                label: const Text('Download'),
+                                label: Text(localSaved != null ? 'Re-download' : 'Download'),
                               ),
                             if (isCancellable)
                               TextButton.icon(

@@ -1,5 +1,5 @@
 #[cfg(feature = "gui")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lanlink_core::clipboard::ClipboardProvider;
@@ -10,7 +10,7 @@ use lanlink_core::server::detect_local_ipv4;
 use lanlink_core::start_server;
 use lanlink_core::{default_data_dir, default_device_name, RunningServer, ServerConfig};
 #[cfg(feature = "gui")]
-use lanlink_protocol::MessageKind;
+use lanlink_protocol::{MessageKind, TransferStatus};
 use lanlink_protocol::{MessageItem, PairedDevice, TransferRecord, TransportMode, DEFAULT_PORT};
 use qrcode::QrCode;
 
@@ -119,6 +119,46 @@ pub fn create_clipboard() -> Arc<dyn ClipboardProvider> {
 mod gui_app {
     use super::*;
     use eframe::egui;
+
+    fn open_file_in_os(path: &Path) -> std::io::Result<()> {
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new("cmd")
+                .args(["/C", "start", ""])
+                .arg(path)
+                .spawn()?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open").arg(path).spawn()?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open").arg(path).spawn()?;
+        }
+        Ok(())
+    }
+
+    fn open_folder_in_os(path: &Path) -> std::io::Result<()> {
+        let dir = if path.is_file() {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        };
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new("explorer").arg(dir).spawn()?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open").arg(dir).spawn()?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open").arg(dir).spawn()?;
+        }
+        Ok(())
+    }
 
     pub struct LanLinkDesktopApp {
         rt: tokio::runtime::Runtime,
@@ -262,6 +302,7 @@ mod gui_app {
                     });
                 }
                 Tab::Transfers => {
+                    let downloads_dir = self.server.state.transfers.downloads_dir().to_path_buf();
                     ui.horizontal(|ui| {
                         ui.label("Share file path:");
                         ui.text_edit_singleline(&mut self.share_path_draft);
@@ -275,25 +316,77 @@ mod gui_app {
                                 Err(e) => self.status_line = format!("Stage failed: {e}"),
                             }
                         }
-                    });
-                    ui.separator();
-                    for tr in snap.transfers {
-                        let pct = if tr.file_size == 0 {
-                            1.0
-                        } else {
-                            (tr.bytes_transferred as f32 / tr.file_size as f32).clamp(0.0, 1.0)
-                        };
-                        ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.strong(&tr.file_name);
-                                ui.label(format!("{:?}", tr.status));
-                            });
-                            ui.add(egui::ProgressBar::new(pct).show_percentage());
-                            if let Some(sha) = &tr.verified_sha256 {
-                                ui.small(format!("SHA-256 verified: {}...", &sha[..sha.len().min(16)]));
+                        if ui.button("Open Downloads Folder").clicked() {
+                            match open_folder_in_os(&downloads_dir) {
+                                Ok(_) => {
+                                    self.status_line =
+                                        format!("Opened {}", downloads_dir.display());
+                                }
+                                Err(e) => {
+                                    self.status_line = format!("Failed to open folder: {e}");
+                                }
                             }
-                        });
-                    }
+                        }
+                    });
+                    ui.small(format!("Downloads folder: {}", downloads_dir.display()));
+                    ui.separator();
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for tr in snap.transfers {
+                            let pct = if tr.file_size == 0 {
+                                1.0
+                            } else {
+                                (tr.bytes_transferred as f32 / tr.file_size as f32).clamp(0.0, 1.0)
+                            };
+                            ui.group(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.strong(&tr.file_name);
+                                    ui.label(format!("{:?}", tr.status));
+                                });
+                                ui.add(egui::ProgressBar::new(pct).show_percentage());
+                                if let Some(sha) = &tr.verified_sha256 {
+                                    ui.small(format!(
+                                        "SHA-256 verified: {}...",
+                                        &sha[..sha.len().min(16)]
+                                    ));
+                                }
+                                if let Some(saved) = &tr.saved_path {
+                                    let saved_path = PathBuf::from(saved);
+                                    ui.small(format!("Saved: {saved}"));
+                                    if tr.status == TransferStatus::Completed {
+                                        ui.horizontal(|ui| {
+                                            if ui.button("Open File").clicked() {
+                                                match open_file_in_os(&saved_path) {
+                                                    Ok(_) => {
+                                                        self.status_line =
+                                                            format!("Opened {}", tr.file_name);
+                                                    }
+                                                    Err(e) => {
+                                                        self.status_line =
+                                                            format!("Failed to open file: {e}");
+                                                    }
+                                                }
+                                            }
+                                            if ui.button("Open Folder").clicked() {
+                                                match open_folder_in_os(&saved_path) {
+                                                    Ok(_) => {
+                                                        self.status_line = format!(
+                                                            "Opened folder for {}",
+                                                            tr.file_name
+                                                        );
+                                                    }
+                                                    Err(e) => {
+                                                        self.status_line = format!(
+                                                            "Failed to open folder: {e}"
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
+                            });
+                        }
+                    });
                 }
                 Tab::Clipboard => {
                     ui.label("Latest synced clipboard:");

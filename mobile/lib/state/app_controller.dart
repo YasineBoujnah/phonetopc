@@ -11,6 +11,7 @@ import '../models/message_item.dart';
 import '../models/protocol.dart';
 import '../models/transfer_task.dart';
 import '../services/clipboard_service.dart';
+import '../services/file_opener_service.dart';
 import '../services/storage_service.dart';
 import '../services/transfer_service.dart';
 import '../services/transport_service.dart';
@@ -19,13 +20,16 @@ class AppController extends ChangeNotifier {
   AppController({
     required this.storage,
     required this.transport,
+    FileOpenerService? fileOpener,
   })  : transfers = TransferService(transport),
-        clipboard = ClipboardService(transport);
+        clipboard = ClipboardService(transport),
+        fileOpener = fileOpener ?? FileOpenerService();
 
   final StorageService storage;
   final TransportService transport;
   final TransferService transfers;
   final ClipboardService clipboard;
+  final FileOpenerService fileOpener;
 
   PairedDesktop? pairedDesktop;
   ServerInfo? usbDetectedServer;
@@ -36,6 +40,7 @@ class AppController extends ChangeNotifier {
 
   List<MessageItem> messages = [];
   List<TransferRecord> transferItems = [];
+  final Map<String, String> localDownloadedPaths = {};
   ClipboardSnapshot? latestClipboard;
 
   StreamSubscription<TransportEvent>? _eventSub;
@@ -222,19 +227,41 @@ class AppController extends ChangeNotifier {
     });
   }
 
+  String? localPathFor(String transferId) => localDownloadedPaths[transferId];
+
   Future<void> downloadTransfer(TransferRecord record) async {
     final desktop = pairedDesktop;
     if (desktop == null) return;
     await _runBusy(() async {
-      final dir = await getApplicationDocumentsDirectory();
-      final downloadsDir = Directory('${dir.path}/lanlink_downloads');
-      final saved = await transfers.downloadFile(
+      final tempDir = await getTemporaryDirectory();
+      final stagingDir = Directory('${tempDir.path}/lanlink_downloads');
+      final downloaded = await transfers.downloadFile(
         desktop,
         record: record,
-        destinationDir: downloadsDir,
+        destinationDir: stagingDir,
         onProgress: _upsertTransfer,
       );
-      statusMessage = 'Saved ${saved.path}';
+      final publicRef = await fileOpener.saveToPublicDownloads(
+        sourcePath: downloaded.path,
+        fileName: record.fileName,
+        mimeType: record.mimeType,
+      );
+      if (publicRef != downloaded.path && await downloaded.exists()) {
+        await downloaded.delete();
+      }
+      localDownloadedPaths[record.id] = publicRef;
+      statusMessage = 'Saved to Downloads/LANLink/${record.fileName}';
+    });
+  }
+
+  Future<void> openDownloadedTransfer(TransferRecord record) async {
+    final saved = localDownloadedPaths[record.id];
+    if (saved == null) return;
+    await _runBusy(() async {
+      await fileOpener.openFile(
+        pathOrUri: saved,
+        mimeType: record.mimeType,
+      );
     });
   }
 
