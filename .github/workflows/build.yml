@@ -1,0 +1,115 @@
+name: Build Windows & Android
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-desktop:
+    name: Windows x64 (CLI + GUI)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Run Rust workspace tests
+        working-directory: desktop
+        run: cargo test --workspace
+
+      - name: Build Windows CLI and Desktop GUI
+        working-directory: desktop
+        run: |
+          cargo build --release -p lanlink-cli --features desktop-clipboard
+          cargo build --release -p lanlink-ui --features gui,tray
+
+      - name: Package Windows bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/lanlink-windows-x64 | Out-Null
+          Copy-Item desktop/target/release/lanlink.exe dist/lanlink-windows-x64/
+          Copy-Item desktop/target/release/lanlink-desktop.exe dist/lanlink-windows-x64/
+          Copy-Item scripts/install-windows.ps1 dist/lanlink-windows-x64/
+          Copy-Item scripts/usb-connect.ps1 dist/lanlink-windows-x64/
+          Copy-Item README.md dist/lanlink-windows-x64/
+          Compress-Archive -Path dist/lanlink-windows-x64/* -DestinationPath dist/lanlink-windows-x64.zip -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanlink-windows-x64
+          path: dist/lanlink-windows-x64.zip
+
+  android-apk:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Fetch dependencies, analyze, and test
+        working-directory: mobile
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build release APK
+        working-directory: mobile
+        run: flutter build apk --release
+
+      - name: Stage APK
+        run: |
+          mkdir -p dist
+          cp mobile/build/app/outputs/flutter-apk/app-release.apk dist/lanlink-android.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanlink-android-apk
+          path: dist/lanlink-android.apk
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows-desktop, android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/lanlink-windows-x64/lanlink-windows-x64.zip
+            artifacts/lanlink-android-apk/lanlink-android.apk
+          generate_release_notes: true

@@ -117,5 +117,99 @@ cd mobile
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --debug
+flutter build apk --release
 ```
+
+---
+
+## Install on Windows PC & Android
+
+### Windows PC
+
+#### Option A: Direct Command-Line Install from Source (Recommended if no release is published yet)
+
+Prerequisites: [Git](https://git-scm.com/download/win), [Rust](https://rustup.rs/), and (for USB mode) Android Platform Tools (`adb`).
+
+Run in **PowerShell** (as Administrator if you want firewall rules added automatically):
+
+```powershell
+# 1. (Optional) Install ADB for USB cable mode
+winget install Google.PlatformTools
+
+# 2. Clone the repo and run the installer (builds & installs lanlink.exe + lanlink-desktop.exe)
+git clone https://github.com/YasineBoujnah/phonetopc.git
+cd phonetopc
+.\scripts\install-windows.ps1 -AddFirewallRule -CreateShortcuts
+```
+
+This installs `lanlink.exe`, `lanlink-desktop.exe`, and `usb-connect.ps1` to `%LOCALAPPDATA%\LANLink\bin`, adds it to your user `PATH`, adds Windows Firewall rules for TCP `53317` and UDP `5353`, and creates Desktop shortcuts for both **Wi-Fi** and **USB** modes.
+
+#### Option B: Install Prebuilt Bundle (`lanlink-windows-x64.zip`)
+
+The [`.github/workflows/build.yml`](./.github/workflows/build.yml) workflow builds and uploads `lanlink-windows-x64.zip` as a GitHub Actions artifact on every push to `main` (and attaches it to GitHub Releases on `v*` tags).
+
+1. Download **`lanlink-windows-x64.zip`** from the repository's **Actions** tab (latest run) or **Releases** page.
+2. Extract the zip and open **PowerShell** inside the extracted folder.
+3. Run:
+   ```powershell
+   .\install-windows.ps1 -AddFirewallRule -CreateShortcuts
+   ```
+
+#### Run on Windows
+
+```powershell
+# GUI (Wi-Fi TLS + mDNS mode)
+lanlink-desktop
+
+# GUI (USB ADB loopback mode)
+lanlink-desktop --usb
+
+# CLI server (Wi-Fi mode)
+lanlink serve --mode wifi --port 53317
+
+# CLI server (USB mode + auto adb reverse)
+lanlink serve --mode usb --port 53317
+```
+
+---
+
+### Android Phone
+
+#### Option A: Direct Command-Line Build & Install Over USB (from Source)
+
+Prerequisites: [Flutter SDK](https://docs.flutter.dev/get-started/install), Android SDK / `adb`, and your phone connected via USB with **Developer Options → USB Debugging** enabled.
+
+```powershell
+git clone https://github.com/YasineBoujnah/phonetopc.git
+cd phonetopc\mobile
+flutter pub get
+flutter build apk --release
+adb install -r build\app\outputs\flutter-apk\app-release.apk
+```
+
+*(If your phone is already recognized by `flutter devices`, you can also run `flutter install --release` directly.)*
+
+#### Option B: Install Prebuilt APK (`lanlink-android.apk`)
+
+1. Download **`lanlink-android.apk`** from the repository's **Actions** tab (latest run) or **Releases** page.
+2. Install it using either method:
+   - **Direct CLI over USB:**
+     ```powershell
+     adb install -r lanlink-android.apk
+     ```
+   - **Manual on phone:** Copy `lanlink-android.apk` to your phone, tap it, allow **Install unknown apps** if prompted, and tap **Install**.
+
+---
+
+### First Connection (Windows ↔ Android)
+
+- **USB mode (fastest, no firewall/router needed):**
+  1. Connect your Android phone to your Windows PC via USB and authorize USB Debugging.
+  2. Run `lanlink serve --mode usb --port 53317` (or `.\scripts\usb-connect.ps1 -Port 53317 -Mode reverse` + `lanlink-desktop --usb`).
+  3. On Android, open **LANLink → Pair** → tap **Probe** → enter the 6-digit PIN shown on your PC (or paste the `lanlink://pair?...` URI).
+- **Wi-Fi mode:**
+  1. Ensure both devices are on the same Wi-Fi network and firewall rules allow TCP `53317` / UDP `5353`.
+  2. Start `lanlink-desktop` or `lanlink serve --mode wifi --port 53317`.
+  3. On Android, open **LANLink → Pair**, turn off **USB Loopback Mode**, enter the PC IP, port `53317`, 6-digit PIN, and TLS SHA-256 fingerprint (or paste the full `lanlink://pair?...` URI).
+
+
